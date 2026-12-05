@@ -59,7 +59,7 @@ const noisePat=w.createPattern(noise,'repeat');
 function rr(c,x,y,ww,hh,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+ww,y,x+ww,y+hh,r);c.arcTo(x+ww,y+hh,x,y+hh,r);c.arcTo(x,y+hh,x,y,r);c.arcTo(x,y,x+ww,y,r);c.closePath()}
 const mk=()=>{const c=document.createElement('canvas');c.width=TW;c.height=TH;return[c,c.getContext('2d')]};
 const LX=TW*.56,LY=TH*.06;                       // the sunlit opening above
-const [baseC,b]=mk(),[archC,ar]=mk();
+const [baseC,b]=mk(),[archC,ar]=mk(),[occC,oc]=mk();
 { // sea + light
   let g=b.createRadialGradient(LX,LY,10,LX,LY,TH*1.25);
   g.addColorStop(0,'#ffffff');g.addColorStop(.12,'#d8f6ff');g.addColorStop(.3,'#7fcdf2');g.addColorStop(.45,'#4b9fe0');g.addColorStop(.6,'#2d74cc');g.addColorStop(.82,'#1c4ea8');g.addColorStop(1,'#123787');
@@ -154,16 +154,19 @@ function paint(t){
   // bubbles
   w.globalAlpha=1;
   for(const q of bubbles){q.y-=q.v/60;if(q.y<-6){q.y=TH+6;q.x=rnd(0,TW)}w.strokeStyle='rgba(225,245,255,.45)';w.lineWidth=1;w.beginPath();w.arc(q.x+Math.sin(t+q.ph)*4,q.y,q.r,0,TAU);w.stroke()}
-  // foreground weeds
+  // foreground weeds + arch: their own layer, which also hides fish swimming deeper inside the card
+  oc.clearRect(0,0,TW,TH);
   for(const L of weeds){const a=L.ang+Math.sin(t*.5+L.ph)*.07,tx=L.x+Math.sin(a)*L.len,ty=TH-Math.cos(a)*L.len,nx=Math.cos(a)*L.wd,ny=Math.sin(a)*L.wd,mx=(L.x+tx)/2,my=(TH+ty)/2;
-    w.globalAlpha=L.a;w.fillStyle='#0a1d4c';w.beginPath();w.moveTo(L.x,TH);w.quadraticCurveTo(mx+nx,my+ny,tx,ty);w.quadraticCurveTo(mx-nx,my-ny,L.x,TH);w.fill()}
-  w.globalAlpha=1;w.drawImage(archC,0,0);
+    oc.globalAlpha=L.a;oc.fillStyle='#0a1d4c';oc.beginPath();oc.moveTo(L.x,TH);oc.quadraticCurveTo(mx+nx,my+ny,tx,ty);oc.quadraticCurveTo(mx-nx,my-ny,L.x,TH);oc.fill()}
+  oc.globalAlpha=1;oc.drawImage(archC,0,0);
+  w.globalAlpha=1;w.drawImage(occC,0,0);
   // soft out-of-focus bokeh in front
   for(const k of bokeh){k.y-=k.v/60;if(k.y<TH*.4){k.y=TH+k.r;k.x=rnd(60,TW-60)}const g=w.createRadialGradient(k.x,k.y,0,k.x,k.y,k.r);
     g.addColorStop(0,'rgba(220,240,255,.16)');g.addColorStop(.7,'rgba(220,240,255,.1)');g.addColorStop(1,'rgba(220,240,255,0)');w.fillStyle=g;w.beginPath();w.arc(k.x,k.y,k.r,0,TAU);w.fill()}
   w.globalAlpha=.2;w.globalCompositeOperation='overlay';w.fillStyle=noisePat;w.fillRect(0,0,TW,TH);
   w.globalCompositeOperation='source-over';w.globalAlpha=1;
 }
+const occTex=new THREE.CanvasTexture(occC);
 const waterTex=new THREE.CanvasTexture(wc);waterTex.colorSpace=THREE.SRGBColorSpace;waterTex.anisotropy=4;
 
 // ---------- card geometry ----------
@@ -198,25 +201,34 @@ const fishTex=(()=>{const c=document.createElement('canvas');c.width=128;c.heigh
   x.fillStyle='#f6fcff';x.shadowColor='rgba(190,235,255,.95)';x.shadowBlur=22;body();x.shadowBlur=8;body();x.shadowBlur=0;
   x.fillStyle='rgba(255,255,255,1)';x.beginPath();x.ellipse(64,80,14,30,0,0,TAU);x.fill();
   const t=new THREE.CanvasTexture(c);return t})();
-const fishVS=`uniform float uT,uAmp,uPh,uFreq;varying vec2 vUv;
+const UC={uInv:{value:new THREE.Matrix4()},uCam:{value:new THREE.Vector3()},uB:{value:new THREE.Vector2(W/2,H/2)},uR:{value:R},uOcc:{value:occTex}};
+const fishVS=`uniform float uT,uAmp,uPh,uFreq;uniform mat4 uInv;varying vec2 vUv;varying vec3 vL;
 void main(){vUv=uv;vec3 p=position;float k=1.0-uv.y;p.x+=sin(uT*uFreq+uPh-k*3.2)*uAmp*k*k;p.x+=sin(uT*uFreq*.5+uPh)*uAmp*.15;
-gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
-const fishFS=`uniform sampler2D uMap;uniform float uOp;varying vec2 vUv;void main(){vec4 c=texture2D(uMap,vUv);gl_FragColor=vec4(c.rgb,c.a*uOp);}`;
+vL=(uInv*modelMatrix*vec4(p,1.0)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
+const fishFS=`uniform sampler2D uMap,uOcc;uniform float uOp,uR;uniform vec3 uCam;uniform vec2 uB;varying vec2 vUv;varying vec3 vL;
+void main(){vec4 c=texture2D(uMap,vUv);float a=c.a*uOp;vec3 col=c.rgb;
+  if(vL.z<0.0){float t=uCam.z/(uCam.z-vL.z);vec2 h=uCam.xy+t*(vL.xy-uCam.xy);
+    vec2 q=abs(h)-uB+uR;float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-uR;if(d>0.0)discard;
+    a*=1.0-texture2D(uOcc,(h+uB)/(2.0*uB)).a;
+    float fog=clamp(-vL.z/2.6,0.0,1.0);col=mix(col,vec3(.58,.8,1.0),fog*.55);a*=1.0-fog*.45;}
+  gl_FragColor=vec4(col,a);}`;
 const fishGeo=new THREE.PlaneGeometry(.5,1,1,14);
 const fishes=[];
 // one shared current: enters at the bottom, sweeps up and to the right, leaves through the top edge and keeps rising
-const flow=new THREE.CatmullRomCurve3([[-.55,-1.55],[-.25,-.75],[.1,-.05],[.45,.6],[.75,1.25],[.92,2.2],[1.0,3.5],[1.08,5.0],[1.16,6.8],[1.24,9]].map(([x,y])=>new THREE.Vector3(x,y,0)),false,'centripetal');
+const flow=new THREE.CatmullRomCurve3([[-.3,-1.45],[-.05,-.8],[.25,-.18],[.5,.32],[.7,.8],[.8,1.35],[.8,2.4],[.76,3.8],[.72,5.8],[.68,9]].map(([x,y])=>new THREE.Vector3(x,y,0)),false,'centripetal');
 const _O=new THREE.Vector3(),_qi=new THREE.Quaternion();
 const FL=flow.getLength(),_P=new THREE.Vector3(),_T=new THREE.Vector3();
+const DEEP=2.6;let SC=FL*.4;for(let i=0;i<=200;i++){flow.getPointAt(i/200,_P);if(_P.y>=.42){SC=i/200*FL;break}}
+const zOf=s=>s<SC?-DEEP*(1-s/SC):(s-SC)*.5;   // depth along the current: behind the card plane until SC, in front after
 function flowPos(f,t){const u=Math.min(f.s/FL,1);flow.getPointAt(u,_P);flow.getTangentAt(u,_T);
   const nx=-_T.y,ny=_T.x,taper=1-.3*THREE.MathUtils.smoothstep(_P.y,.6,2.2),sw=Math.sin(t*.45+f.ph)*.035,k=Math.exp(-f.age*.9),o=f.o*taper+sw;
   return[_P.x+nx*o+f.dx*k,_P.y+ny*o+f.dy*k]}
 function spawnFish(size,o,s0=0,opts={}){
-  const m=new THREE.ShaderMaterial({vertexShader:fishVS,fragmentShader:fishFS,transparent:true,depthWrite:false,
-    uniforms:{uT:{value:0},uAmp:{value:.07},uPh:{value:rnd(0,TAU)},uFreq:{value:rnd(5,7)},uMap:{value:fishTex},uOp:{value:0}}});
+  const m=new THREE.ShaderMaterial({vertexShader:fishVS,fragmentShader:fishFS,transparent:true,depthWrite:false,depthTest:false,
+    uniforms:{...UC,uT:{value:0},uAmp:{value:.07},uPh:{value:rnd(0,TAU)},uFreq:{value:rnd(5,7)},uMap:{value:fishTex},uOp:{value:0}}});
   const mesh=new THREE.Mesh(fishGeo,m);mesh.scale.setScalar(size);card.add(mesh);
-  const f={mesh,m,s:s0,o,sp:rnd(.36,.46)*(1.08-size*.25),ph:rnd(0,TAU),age:0,spark:0,vz:0,out:0,px:0,py:0,z:.06+rnd(0,.06),dx:opts.dx||0,dy:opts.dy||0,fade:opts.fade??1.4,th:null};
-  const [x,y]=flowPos(f,0);f.px=x;f.py=y;mesh.position.set(x,y,f.z);fishes.push(f);
+  const f={mesh,m,s:s0,o,sp:rnd(.36,.46)*(1.08-size*.25),ph:rnd(0,TAU),age:0,spark:0,px:0,py:0,dx:opts.dx||0,dy:opts.dy||0,dz:opts.dz||0,fade:opts.fade??1.4,th:null};
+  const [x,y]=flowPos(f,0);f.px=x;f.py=y;mesh.position.set(x,y,zOf(s0)+f.dz);mesh.renderOrder=5;fishes.push(f);
 }
 // ---------- sparkles ----------
 const SP=600,spPos=new Float32Array(SP*3),spA=new Float32Array(SP),spS=new Float32Array(SP),spLife=new Float32Array(SP),spMax=new Float32Array(SP),spV=new Float32Array(SP*3);let spI=0;
@@ -246,7 +258,7 @@ function tap(cx,cy){hideHint();ndc.set(cx/innerWidth*2-1,-(cy/innerHeight)*2+1);
   for(let i=0;i<16;i++){const a=i/16*TAU;spark(x+Math.cos(a)*.05,y+Math.sin(a)*.05,.12,rnd(5,11),rnd(.6,1.2),Math.cos(a)*rnd(.25,.5),Math.sin(a)*rnd(.25,.5))}
   let bs=0,bd=1e9;for(let i=0;i<=120;i++){flow.getPointAt(i/120*.5,_P);const d=(_P.x-x)**2+(_P.y-y)**2;if(d<bd){bd=d;bs=i/120*.5*FL}}
   const n=5+Math.floor(Math.random()*3);for(let i=0;i<n;i++){const o=rnd(-.5,.5),s0=bs+rnd(-.12,.12),f0={s:s0,o,ph:0,age:0,dx:0,dy:0},[fx,fy]=flowPos(f0,0);
-    spawnFish(pickSize(),o,s0,{dx:x+rnd(-.12,.12)-fx,dy:y+rnd(-.12,.12)-fy,fade:.35})}
+    spawnFish(pickSize(),o,s0,{dx:x+rnd(-.12,.12)-fx,dy:y+rnd(-.12,.12)-fy,dz:-.35-zOf(s0),fade:.35})}
 }
 const pickSize=()=>{const r=Math.random();return r<.45?rnd(.26,.36):r<.82?rnd(.36,.48):rnd(.52,.7)};
 
@@ -258,19 +270,19 @@ function step(dt,t){
   if(ph>8&&ph<54&&t>nextAuto){spawnFish(pickSize(),rnd(-.85,.85));nextAuto=t+rnd(.3,.8)}
   // fixed tilt with a barely-there float
   card.rotation.set(DEF_X+Math.sin(t*.27)*.01,DEF_Y+Math.sin(t*.35)*.015,0);
-  // fish (pop-out toward the viewer is along the camera axis, not the card's tilted normal)
+  // fish: behind the glass they sit along the card's depth; once through, they come toward the viewer along the camera axis
+  card.updateMatrixWorld();UC.uInv.value.copy(card.matrixWorld).invert();UC.uCam.value.copy(camera.position).applyMatrix4(UC.uInv.value);
   _qi.copy(card.quaternion).invert();
   for(let i=fishes.length-1;i>=0;i--){const f=fishes[i],p=f.mesh.position;f.age+=dt;
     const sp=f.sp*(1+.12*Math.sin(t*.9+f.ph));f.s+=sp*dt;
     const [x,y]=flowPos(f,t),vx=x-f.px,vy=y-f.py;f.px=x;f.py=y;
-    if(y>H/2-.05){f.vz=Math.min(f.vz+.2*dt,.38);f.out+=f.vz*dt}
-    _O.set(0,0,f.out).applyQuaternion(_qi);p.set(x+_O.x,y+_O.y,f.z+_O.z);
+    const z=zOf(f.s)+f.dz*Math.exp(-f.age*.9);
+    if(z<0)p.set(x,y,z);else{_O.set(0,0,z).applyQuaternion(_qi);p.set(x+_O.x,y+_O.y,_O.z)}
     if(vx*vx+vy*vy>1e-10){const a=Math.atan2(vy,vx);if(f.th===null)f.th=a;let d=a-f.th;d=Math.atan2(Math.sin(d),Math.cos(d));f.th+=d*Math.min(1,dt*3)}
     const th=f.th??Math.PI/2;f.mesh.rotation.z=th-Math.PI/2;f.m.uniforms.uT.value=t;f.m.uniforms.uAmp.value=.05+sp*.04;
-    let op=Math.min(f.age/f.fade,1)*THREE.MathUtils.clamp((y+H/2-.02)/.3,0,1);
-    if(y<H/2)op*=THREE.MathUtils.clamp((W/2-Math.abs(x))/.15,0,1);
+    let op=Math.min(f.age/f.fade,1);
     if(y>topLocal-1.2)op*=Math.max(0,(topLocal-y)/1.2);f.m.uniforms.uOp.value=op;
-    f.spark-=dt;if(f.spark<=0&&op>.3){f.spark=rnd(.15,.5);const sc=f.mesh.scale.x;spark(x-Math.cos(th)*sc*.4+rnd(-.06,.06),y-Math.sin(th)*sc*.4+rnd(-.06,.06),p.z)}
+    f.spark-=dt;if(f.spark<=0&&op>.3&&z>.02){f.spark=rnd(.15,.5);const sc=f.mesh.scale.x;spark(x-Math.cos(th)*sc*.4+rnd(-.06,.06),y-Math.sin(th)*sc*.4+rnd(-.06,.06),p.z)}
     if(y>topLocal||f.s>=FL){card.remove(f.mesh);f.m.dispose();fishes.splice(i,1)}}
   // sparkles
   for(let i=0;i<SP;i++){if(spLife[i]>0){spLife[i]-=dt;spPos[i*3]+=spV[i*3]*dt;spPos[i*3+1]+=spV[i*3+1]*dt;spPos[i*3+2]+=spV[i*3+2]*dt;spV[i*3]*=.97;spV[i*3+1]*=.97;
