@@ -72,11 +72,15 @@ function layer(map,w,h,{op=1,fog=0,shade=.55,sway=0,hang=0,add=false,tint=[1,1,1
   g=x.createRadialGradient(w*.55,0,0,w*.55,0,h*.8);g.addColorStop(0,'rgba(255,255,255,.95)');g.addColorStop(.22,'rgba(215,246,255,.55)');g.addColorStop(1,'rgba(215,246,255,0)');x.fillStyle=g;x.fillRect(0,0,w,h);
   for(let i=0;i<5000;i++){x.fillStyle=`rgba(255,255,255,${Math.random()*.05})`;x.fillRect(Math.random()*w,Math.random()*h,1.5,1.5)}}),12,9,{shade:.5,ro:0});bgL.position.set(-.2,.3,-7.6);sea.add(bgL)}
 // light rippling on the surface above, spinning slowly
-const ringTex=tex(1024,1024,(x,w,h)=>{const c=w/2;let g=x.createRadialGradient(c,c,0,c,c,c);g.addColorStop(0,'rgba(255,255,255,.9)');g.addColorStop(.12,'rgba(230,250,255,.5)');g.addColorStop(.5,'rgba(200,240,255,.08)');g.addColorStop(1,'rgba(200,240,255,0)');
-  x.fillStyle=g;x.fillRect(0,0,w,h);x.lineCap='round';
-  for(let i=0;i<13;i++){const r=70+i*33;x.lineWidth=7-i*.4;let a=Math.random()*TAU;while(a<TAU*1.9){const l=rnd(.25,.9)*(120/r)*2.2;x.strokeStyle=`rgba(255,255,255,${(.55-i*.035)*rnd(.5,1)})`;x.beginPath();x.arc(c,c,r+rnd(-4,4),a,a+l);x.stroke();a+=l+rnd(.08,.4)}}});
+const surfMat=new THREE.ShaderMaterial({vertexShader:layerVS,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+  uniforms:{...PU,uT:UT,uSway:{value:0},uHang:{value:0},uOp:{value:.55}},
+  fragmentShader:FH+`uniform float uOp;
+  float caus(vec2 p,float t){vec2 i=p;float c=0.0;for(int n=0;n<4;n++){float tt=t*(1.0-3.0/float(n+2));i=p+vec2(cos(tt-i.x)+sin(tt+i.y),sin(tt-i.y)+cos(tt+i.x));
+    c+=1.0/length(vec2(p.x/(sin(i.x+tt)/.006),p.y/(cos(i.y+tt)/.006)));}c/=4.0;c=1.17-pow(c,1.4);return pow(abs(c),7.0);}
+  void main(){portal();vec2 q=vUv-.5;float r=length(q);float sun=exp(-r*r*26.0)*.85+exp(-r*r*5.0)*.22;
+    float cs=clamp(caus(vUv*8.0+3.0,uT*.3),0.0,1.0)*smoothstep(.5,.06,r);float a=(sun+cs*.45)*uOp;gl_FragColor=vec4(vec3(.86,.96,1.0)*a,a);}`});
 const ringPivot=new THREE.Group();ringPivot.position.set(.3,2.05,-5.8);ringPivot.rotation.x=Math.PI/2-.95;sea.add(ringPivot);
-const rings=layer(ringTex,7,7,{add:true,op:.4,shade:.6,ro:1});ringPivot.add(rings);
+const surf=new THREE.Mesh(new THREE.PlaneGeometry(7,7),surfMat);surf.renderOrder=1;surf.frustumCulled=false;ringPivot.add(surf);
 // light shafts
 const shaftTex=tex(64,512,(x,w,h)=>{const g=x.createLinearGradient(0,0,w,0);g.addColorStop(0,'rgba(255,255,255,0)');g.addColorStop(.5,'rgba(255,255,255,1)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,w,h);
   x.globalCompositeOperation='destination-in';const v=x.createLinearGradient(0,0,0,h);v.addColorStop(0,'rgba(0,0,0,1)');v.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=v;x.fillRect(0,0,w,h)});
@@ -100,40 +104,53 @@ B(.95,.35,-1.8,-3.3,{fog:.16,ro:8});B(1.15,.6,1.55,-3.7,{fog:.16,ro:7,balc:true}
 
 // ---------- creatures ----------
 // shared instanced-fish material (schools, swarm, passers-by): tail wags per instance, fog by depth, portal clipped
-const fishVSi=VH+`uniform float uAmp;void main(){vUv=uv;vec3 p=position;float k=1.0-uv.y;float ph=float(gl_InstanceID)*1.37;
-  p.x+=sin(uT*7.0+ph-k*3.0)*uAmp*k*k;vec4 wp=modelMatrix*instanceMatrix*vec4(p,1.0);vL=(uInv*wp).xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`;
+const fishVSi=VH+`attribute vec3 aSwim;void main(){vUv=uv;vec3 p=position;float k=1.0-uv.y;   // aSwim = (beat phase, beat amplitude, turn bend)
+  p.x+=sin(aSwim.x-k*3.4)*aSwim.y*(.12+k*k)+aSwim.z*k*k;vec4 wp=modelMatrix*instanceMatrix*vec4(p,1.0);vL=(uInv*wp).xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const fishFSi=FH+`uniform sampler2D uMap;uniform float uFog;void main(){vec4 c=texture2D(uMap,vUv);float e=portal();float f=clamp((-vL.z-.4)/7.0,0.0,.8)*uFog;
   gl_FragColor=vec4(fogc(c.rgb,f)*mix(.6,1.0,e),c.a);}`;
 const fishMatI=(map,fog=1,amp=.08)=>new THREE.ShaderMaterial({vertexShader:fishVSi,fragmentShader:fishFSi,transparent:true,depthWrite:false,
-  uniforms:{...PU,uT:UT,uMap:{value:map},uFog:{value:fog},uAmp:{value:amp}}});
-const smallFishTex=tex(64,128,(x,w,h)=>{const g=x.createLinearGradient(0,0,w,0);g.addColorStop(0,'#143670');g.addColorStop(.6,'#1d4a92');g.addColorStop(1,'#2d64b4');x.fillStyle=g;
-  x.beginPath();x.ellipse(32,52,11,38,0,0,TAU);x.fill();x.beginPath();x.moveTo(32,84);x.lineTo(16,120);x.lineTo(32,108);x.lineTo(48,120);x.fill();
-  x.fillStyle='rgba(170,210,255,.35)';x.fillRect(36,30,2,46)});
+  uniforms:{...PU,uT:UT,uMap:{value:map},uFog:{value:fog}}});
+const smallFishTex=tex(64,128,(x,w,h)=>{const g=x.createLinearGradient(20,0,44,0);g.addColorStop(0,'#14356e');g.addColorStop(.55,'#24529a');g.addColorStop(1,'#3a6fbb');x.fillStyle=g;
+  x.beginPath();x.moveTo(32,10);x.bezierCurveTo(42,16,43,50,38,78);x.lineTo(34,92);x.lineTo(30,92);x.lineTo(26,78);x.bezierCurveTo(21,50,22,16,32,10);x.fill();
+  x.beginPath();x.moveTo(32,88);x.quadraticCurveTo(40,104,46,122);x.quadraticCurveTo(36,112,32,106);x.quadraticCurveTo(28,112,18,122);x.quadraticCurveTo(24,104,32,88);x.fill();
+  x.strokeStyle='rgba(190,225,255,.45)';x.lineWidth=1.4;x.beginPath();x.moveTo(35,26);x.quadraticCurveTo(37,52,34,82);x.stroke()});
 const midFishTex=tex(128,256,(x,w,h)=>{const g=x.createLinearGradient(0,0,w,0);g.addColorStop(0,'#1d4789');g.addColorStop(.45,'#3a72c2');g.addColorStop(.75,'#8fb9ec');g.addColorStop(1,'#5f8fd2');x.fillStyle=g;
   x.beginPath();x.moveTo(64,14);x.bezierCurveTo(92,30,96,110,80,170);x.lineTo(70,196);x.lineTo(58,196);x.lineTo(48,170);x.bezierCurveTo(32,110,36,30,64,14);x.fill();
   x.fillStyle='#24539c';x.beginPath();x.moveTo(64,188);x.quadraticCurveTo(92,214,100,248);x.quadraticCurveTo(76,226,64,218);x.quadraticCurveTo(52,226,28,248);x.quadraticCurveTo(36,214,64,188);x.fill();
   x.beginPath();x.moveTo(40,90);x.quadraticCurveTo(14,110,10,140);x.quadraticCurveTo(30,124,44,118);x.fill();x.beginPath();x.moveTo(88,90);x.quadraticCurveTo(114,110,118,140);x.quadraticCurveTo(98,124,84,118);x.fill();
   x.strokeStyle='rgba(20,50,110,.5)';x.lineWidth=3;for(let i=0;i<4;i++){x.beginPath();x.moveTo(46+i*2,70+i*24);x.lineTo(80-i*2,74+i*24);x.stroke()}
   x.fillStyle='#0d2250';x.beginPath();x.arc(56,40,4,0,TAU);x.arc(72,40,4,0,TAU);x.fill()});
-const fishGeoI=new THREE.PlaneGeometry(.5,1,1,10);
-const dummy=new THREE.Object3D();
-// 1) a far swarm circling under the light
-const SW=140,swarm=new THREE.InstancedMesh(fishGeoI,fishMatI(smallFishTex,1.2,.06),SW);swarm.renderOrder=4;swarm.frustumCulled=false;sea.add(swarm);
-const swD=[...Array(SW)].map(()=>({r:rnd(.35,2.3),a:rnd(0,TAU),v:rnd(.12,.25)*(Math.random()<.85?1:-1),y:rnd(-.25,.25),z:rnd(-.5,.5),s:rnd(.045,.07)}));
-// 2) a ribbon school weaving between the buildings
-const SC_N=90,school=new THREE.InstancedMesh(fishGeoI,fishMatI(smallFishTex,1,.08),SC_N);school.renderOrder=9;school.frustumCulled=false;sea.add(school);
-const scD=[...Array(SC_N)].map((_,i)=>({d:i/SC_N*9+rnd(0,.1),o:rnd(-1,1)*rnd(.3,1),oz:rnd(-1,1),s:rnd(.1,.15),ph:rnd(0,TAU)}));
-const schoolP=(t,v)=>{const k=t*.1;return v.set(2.0*Math.sin(k)+.4*Math.sin(k*2.3),-.25+.65*Math.sin(k*1.3+1)-.15*Math.cos(k*.7),-2.9+1.1*Math.sin(k*.7))};
+const fishGeoI=n=>{const g=new THREE.PlaneGeometry(.5,1,1,12);g.setAttribute('aSwim',new THREE.InstancedBufferAttribute(new Float32Array(n*3),3));return g};
+const dummy=new THREE.Object3D(),_tmp=new V3();
+const swimmer=(x,y,z,h,s)=>({x,y,z,h,s,turn:0,beat:rnd(0,TAU),amp:.05,cyc:rnd(0,TAU),cf:rnd(.7,1.1)});
+// follow: swim with the group's velocity while drifting back to your own slot; heading turns smoothly, speed pulses in stroke-and-glide
+function follow(f,gx,gy,gz,vx,vy,dt){
+  const dvx=vx+(gx-f.x)*.7,dvy=vy+(gy-f.y)*.7;let d=Math.atan2(dvy,dvx)-f.h;d=Math.atan2(Math.sin(d),Math.cos(d));
+  const turn=THREE.MathUtils.clamp(d*2.4,-1.6,1.6);f.h+=turn*dt;f.turn+=(turn-f.turn)*Math.min(1,dt*3);
+  f.cyc+=dt*f.cf;const burst=Math.pow(Math.max(0,Math.sin(f.cyc)),2);
+  const sp=Math.hypot(dvx,dvy)*(.7+.6*burst)*Math.max(.3,Math.cos(d));
+  f.x+=Math.cos(f.h)*sp*dt;f.y+=Math.sin(f.h)*sp*dt;f.z+=(gz-f.z)*Math.min(1,dt*.6);
+  f.beat+=dt*(3+burst*9);f.amp=.03+burst*.08;}
+function putSwimmer(mesh,i,f){dummy.position.set(f.x,f.y,f.z);dummy.rotation.set(0,0,f.h-Math.PI/2);dummy.scale.setScalar(f.s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
+  const a=mesh.geometry.attributes.aSwim.array;a[i*3]=f.beat;a[i*3+1]=f.amp;a[i*3+2]=-f.turn*.09;}
+// 1) a far, hazy school drifting slowly under the light
+const SW=60,swarm=new THREE.InstancedMesh(fishGeoI(SW),fishMatI(smallFishTex,1.2),SW);swarm.renderOrder=4;swarm.frustumCulled=false;sea.add(swarm);
+const farP=(t,v)=>v.set(.3+2.4*Math.sin(t*.045),1.35+.35*Math.sin(t*.09+1),-6.3);
+const swD=[...Array(SW)].map(()=>{const o=[rnd(-.7,.7),rnd(-.25,.25),rnd(-.4,.4)];farP(0,_tmp);return Object.assign(swimmer(_tmp.x+o[0],_tmp.y+o[1],_tmp.z+o[2],rnd(-.2,.2),rnd(.05,.075)),{o})});
+// 2) a shoal weaving between the buildings
+const SC_N=55,school=new THREE.InstancedMesh(fishGeoI(SC_N),fishMatI(smallFishTex,1),SC_N);school.renderOrder=9;school.frustumCulled=false;sea.add(school);
+const scD=[...Array(SC_N)].map(()=>{const lag=rnd(0,2.6),o=[rnd(-.45,.45),rnd(-.25,.25),rnd(-.35,.35)];return Object.assign(swimmer(0,0,-3,0,rnd(.1,.14)),{lag,o,init:false})});
+const schoolP=(t,v)=>{const k=t*.13;return v.set(2.0*Math.sin(k)+.4*Math.sin(k*2.3),-.25+.65*Math.sin(k*1.3+1)-.15*Math.cos(k*.7),-2.9+1.1*Math.sin(k*.7))};
 // 3) passers-by: bigger fish, some of them swim out through the window
-const DN=5,drift=new THREE.InstancedMesh(fishGeoI,fishMatI(midFishTex,1,.07),DN);drift.renderOrder=10;drift.frustumCulled=false;sea.add(drift);
+const DN=5,drift=new THREE.InstancedMesh(fishGeoI(DN),fishMatI(midFishTex,1),DN);drift.renderOrder=10;drift.frustumCulled=false;sea.add(drift);
 function newDrifter(d,t,first){
   const exit=Math.random()<.4,y=rnd(-1.2,.5),z=rnd(-5.2,-2);
   let pts;
   if(exit){const w=new V3(rnd(-.2,1.2),rnd(.0,.85),0).applyQuaternion(card.quaternion);
     pts=[new V3(-3.4,y,z),new V3(w.x-.9,w.y-.7,w.z-1.6),w,new V3(w.x+.7,w.y+2.2,w.z+1.6),new V3(w.x+1.1,w.y+5,w.z+2.4)]}
   else{const dir=Math.random()<.75?1:-1;pts=[new V3(-3.6*dir,y,z),new V3(rnd(-.8,.8),rnd(-.8,.8),rnd(-5,-2)),new V3(3.6*dir,rnd(-1,.8),rnd(-5.5,-2))]}
-  const curve=new THREE.CatmullRomCurve3(pts);Object.assign(d,{curve,t0:t,dur:curve.getLength()/rnd(.32,.46),s:rnd(.26,.42),exit});
-  if(first)d.t0=t-rnd(0,d.dur*.9);
+  const curve=new THREE.CatmullRomCurve3(pts);Object.assign(d,{curve,u:0,len:curve.getLength(),base:rnd(.3,.42),s:rnd(.26,.38),exit,h:null,turn:0,beat:rnd(0,TAU),amp:.05,cyc:rnd(0,TAU),cf:rnd(.6,.9)});
+  if(first)d.u=rnd(0,.8);
 }
 const drD=[...Array(DN)].map(()=>({}));
 // 4) jellyfish
@@ -210,7 +227,7 @@ const fishTex=tex(256,512,(x)=>{const c=128;
   g=x.createLinearGradient(c-26,0,c+26,0);g.addColorStop(0,'rgba(214,236,255,1)');g.addColorStop(.45,'#ffffff');g.addColorStop(1,'rgba(206,230,255,1)');x.fillStyle=g;body();x.fill();
   x.strokeStyle='rgba(160,205,250,.5)';x.lineWidth=1.6;x.beginPath();x.moveTo(c,96);x.quadraticCurveTo(c+1,220,c,330);x.stroke();
   x.fillStyle='rgba(110,160,225,.85)';x.beginPath();x.arc(c-11,100,3.2,0,TAU);x.arc(c+11,100,3.2,0,TAU);x.fill()});
-const gfVS=VH+`uniform float uAmp,uPh,uFreq,uTT;void main(){vUv=uv;vec3 p=position;float k=1.0-uv.y;p.x+=sin(uTT*uFreq+uPh-k*3.2)*uAmp*k*k;p.x+=sin(uTT*uFreq*.5+uPh)*uAmp*.15;
+const gfVS=VH+`uniform float uAmp,uBeat,uBend;void main(){vUv=uv;vec3 p=position;float k=1.0-uv.y;p.x+=sin(uBeat-k*3.4)*uAmp*(.1+k*k)+uBend*k*k;
   vec4 wp=modelMatrix*vec4(p,1.0);vL=(uInv*wp).xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const gfFS=FH+`uniform sampler2D uMap;uniform float uOp;void main(){vec4 c=texture2D(uMap,vUv);float a=c.a*uOp;vec3 col=c.rgb;
   if(vL.z<0.0){float e=portal();float fog=clamp(-vL.z/2.6,0.0,1.0);col=mix(col,vec3(.58,.8,1.0),fog*.55);a*=(1.0-fog*.45)*mix(.6,1.0,e);}
@@ -226,9 +243,9 @@ function flowPos(f,t){const u=Math.min(f.s/FL,1);flow.getPointAt(u,_P);flow.getT
   return[_P.x+nx*o+f.dx*k,_P.y+ny*o+f.dy*k]}
 function spawnFish(size,o,s0=0,opts={}){
   const m=new THREE.ShaderMaterial({vertexShader:gfVS,fragmentShader:gfFS,transparent:true,depthWrite:false,
-    uniforms:{...PU,uT:UT,uTT:{value:0},uAmp:{value:.07},uPh:{value:rnd(0,TAU)},uFreq:{value:rnd(5,7)},uMap:{value:fishTex},uOp:{value:0}}});
+    uniforms:{...PU,uT:UT,uBeat:{value:rnd(0,TAU)},uBend:{value:0},uAmp:{value:.05},uMap:{value:fishTex},uOp:{value:0}}});
   const mesh=new THREE.Mesh(gfGeo,m);mesh.scale.setScalar(size);mesh.renderOrder=25;mesh.frustumCulled=false;card.add(mesh);
-  const f={mesh,m,s:s0,o,sp:rnd(.36,.46)*(1.08-size*.25),ph:rnd(0,TAU),age:0,spark:0,px:0,py:0,dx:opts.dx||0,dy:opts.dy||0,dz:opts.dz||0,fade:opts.fade??1.4,th:null};
+  const f={mesh,m,s:s0,o,sp:rnd(.36,.46)*(1.08-size*.25),ph:rnd(0,TAU),age:0,spark:0,px:0,py:0,dx:opts.dx||0,dy:opts.dy||0,dz:opts.dz||0,fade:opts.fade??1.4,th:null,cyc:rnd(0,TAU),cf:rnd(.75,1.05),beat:rnd(0,TAU),turn:0};
   const [x,y]=flowPos(f,0);f.px=x;f.py=y;mesh.position.set(x,y,zOf(s0)+f.dz);fishes.push(f)}
 const pickSize=()=>Math.random()<.75?rnd(.34,.44):rnd(.48,.58);
 
@@ -268,20 +285,24 @@ function step(dt,t){
   camera.position.set(Math.sin(t*.09)*.3,Math.sin(t*.07)*.16,dist);camera.lookAt(0,0,0);
   card.updateMatrixWorld(true);PU.uInv.value.copy(card.matrixWorld).invert();PU.uCam.value.copy(camera.position).applyMatrix4(PU.uInv.value);_qi.copy(card.quaternion).invert();
   // light
-  rings.rotation.z=t*.035;for(const s of shafts)s.material.uniforms.uOp.value=s.userData.b*(.65+.35*Math.sin(t*.4+s.userData.ph));
-  // swarm under the light
-  for(let i=0;i<SW;i++){const f=swD[i];f.a+=f.v*dt*(1/f.r);const x=.3+Math.cos(f.a)*f.r,y=1.75+f.y+Math.sin(f.a)*f.r*.32;
-    dummy.position.set(x,y,-6.2+f.z+Math.sin(f.a)*.6);dummy.rotation.set(0,0,f.a+(f.v>0?0:Math.PI));dummy.scale.setScalar(f.s);dummy.updateMatrix();swarm.setMatrixAt(i,dummy.matrix)}
-  swarm.instanceMatrix.needsUpdate=true;
-  // ribbon school
-  for(let i=0;i<SC_N;i++){const f=scD[i];schoolP(t-f.d,_v);schoolP(t-f.d+.05,_w);const tx=_w.x-_v.x,ty=_w.y-_v.y,l=Math.hypot(tx,ty)||1,o=f.o*.38+Math.sin(t*.8+f.ph)*.03;
-    dummy.position.set(_v.x-ty/l*o,_v.y+tx/l*o,_v.z+f.oz*.35);dummy.rotation.set(0,0,Math.atan2(ty,tx)-Math.PI/2+Math.sin(t*3+f.ph)*.08);dummy.scale.setScalar(f.s);dummy.updateMatrix();school.setMatrixAt(i,dummy.matrix)}
-  school.instanceMatrix.needsUpdate=true;
+  for(const s of shafts)s.material.uniforms.uOp.value=s.userData.b*(.65+.35*Math.sin(t*.4+s.userData.ph));
+  // far school
+  farP(t,_v);farP(t+.1,_w);const fvx=(_w.x-_v.x)*10,fvy=(_w.y-_v.y)*10;
+  for(let i=0;i<SW;i++){const f=swD[i];follow(f,_v.x+f.o[0],_v.y+f.o[1],_v.z+f.o[2],fvx,fvy,dt);putSwimmer(swarm,i,f)}
+  swarm.instanceMatrix.needsUpdate=true;swarm.geometry.attributes.aSwim.needsUpdate=true;
+  // shoal
+  for(let i=0;i<SC_N;i++){const f=scD[i];schoolP(t-f.lag,_v);schoolP(t-f.lag+.1,_w);const tx=_w.x-_v.x,ty=_w.y-_v.y,l=Math.hypot(tx,ty)||1;
+    const gx=_v.x-ty/l*f.o[0],gy=_v.y+tx/l*f.o[0]+f.o[1],gz=_v.z+f.o[2];
+    if(!f.init){schoolP(t-f.lag,_w);f.x=_w.x-ty/l*f.o[0];f.y=_w.y+tx/l*f.o[0]+f.o[1];f.z=gz;f.h=Math.atan2(ty,tx);f.init=true}
+    follow(f,gx,gy,gz,tx*10,ty*10,dt);putSwimmer(school,i,f)}
+  school.instanceMatrix.needsUpdate=true;school.geometry.attributes.aSwim.needsUpdate=true;
   // passers-by
-  for(let i=0;i<DN;i++){const d=drD[i];let u=(t-d.t0)/d.dur;if(u>=1){newDrifter(d,t,false);u=0}
-    d.curve.getPointAt(u,_v);d.curve.getPointAt(Math.min(u+.01,1),_w);const ang=Math.atan2(_w.y-_v.y,_w.x-_v.x);
-    dummy.position.copy(_v);dummy.rotation.set(0,0,ang-Math.PI/2);dummy.scale.setScalar(d.s);dummy.updateMatrix();drift.setMatrixAt(i,dummy.matrix)}
-  drift.instanceMatrix.needsUpdate=true;
+  for(let i=0;i<DN;i++){const d=drD[i];d.cyc+=dt*d.cf;const burst=Math.pow(Math.max(0,Math.sin(d.cyc)),2);
+    d.u+=dt*d.base*(.6+.8*burst)/d.len;if(d.u>=1){newDrifter(d,t,false)}
+    d.curve.getPointAt(d.u,_v);d.curve.getPointAt(Math.min(d.u+.01,1),_w);const ang=Math.atan2(_w.y-_v.y,_w.x-_v.x);
+    if(d.h===null)d.h=ang;let dh=Math.atan2(Math.sin(ang-d.h),Math.cos(ang-d.h));const w=dh*Math.min(1,dt*3);d.h+=w;d.turn+=(w/Math.max(dt,1e-3)-d.turn)*Math.min(1,dt*3);
+    d.beat+=dt*(3+burst*8);d.amp=.03+burst*.07;d.x=_v.x;d.y=_v.y;d.z=_v.z;putSwimmer(drift,i,d)}
+  drift.instanceMatrix.needsUpdate=true;drift.geometry.attributes.aSwim.needsUpdate=true;
   // jellyfish drift upward with each pulse
   for(const j of jellies){j.position.y+=j.userData.v*dt*(1+Math.sin(t*2+j.material.uniforms.uPh.value));if(j.position.y>2.6){j.position.y=-2.6;j.position.x=rnd(-2,1.6)}}
   // bubbles
@@ -289,12 +310,12 @@ function step(dt,t){
   // glowing fish stream
   const ph=((t+5)%CYCLE);if(ph>8&&ph<54&&t>nextAuto){spawnFish(pickSize(),rnd(-.6,.6));nextAuto=t+rnd(1.4,2.6)}
   for(let i=fishes.length-1;i>=0;i--){const f=fishes[i],p=f.mesh.position;f.age+=dt;
-    const sp=f.sp*(1+.12*Math.sin(t*.9+f.ph));f.s+=sp*dt;
+    f.cyc+=dt*f.cf;const burst=Math.pow(Math.max(0,Math.sin(f.cyc)),2);const sp=f.sp*(.62+.75*burst);f.s+=sp*dt;f.beat+=dt*(3+burst*8);
     const [x,y]=flowPos(f,t),vx=x-f.px,vy=y-f.py;f.px=x;f.py=y;
     const z=zOf(f.s)+f.dz*Math.exp(-f.age*.9);
     if(z<0)p.set(x,y,z);else{_O.set(0,0,z).applyQuaternion(_qi);p.set(x+_O.x,y+_O.y,_O.z)}
-    if(vx*vx+vy*vy>1e-10){const a=Math.atan2(vy,vx);if(f.th===null)f.th=a;let d=a-f.th;d=Math.atan2(Math.sin(d),Math.cos(d));f.th+=d*Math.min(1,dt*3)}
-    const th=f.th??Math.PI/2;f.mesh.rotation.z=th-Math.PI/2;f.m.uniforms.uTT.value=t;f.m.uniforms.uAmp.value=.05+sp*.04;
+    if(vx*vx+vy*vy>1e-10){const a=Math.atan2(vy,vx);if(f.th===null)f.th=a;let d=a-f.th;d=Math.atan2(Math.sin(d),Math.cos(d));const w=d*Math.min(1,dt*3);f.th+=w;f.turn+=(w/Math.max(dt,1e-3)-f.turn)*Math.min(1,dt*2)}
+    const th=f.th??Math.PI/2;f.mesh.rotation.z=th-Math.PI/2;f.m.uniforms.uBeat.value=f.beat;f.m.uniforms.uAmp.value=.035+burst*.06;f.m.uniforms.uBend.value=-f.turn*.12;
     let op=Math.min(f.age/f.fade,1);if(y>topLocal-1.2)op*=Math.max(0,(topLocal-y)/1.2);f.m.uniforms.uOp.value=op;
     f.spark-=dt;if(f.spark<=0&&op>.3&&z>.02){f.spark=rnd(.6,1.3);const sc=f.mesh.scale.x;spark(x-Math.cos(th)*sc*.4+rnd(-.06,.06),y-Math.sin(th)*sc*.4+rnd(-.06,.06),p.z)}
     if(y>topLocal||f.s>=FL){card.remove(f.mesh);f.m.dispose();fishes.splice(i,1)}}
