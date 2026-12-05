@@ -784,7 +784,7 @@ function release(x,y){
     const n=3+Math.floor(Math.random()*2);for(let i=0;i<n;i++){const o=rnd(-.5,.5),s0=bs+rnd(-.12,.12),f0={s:s0,o,ph:0,age:0,dx:0,dy:0},[fx,fy]=flowPos(f0,0);
       spawnFish(pickSize(),o,s0,{dx:x+rnd(-.12,.12)-fx,dy:y+rnd(-.12,.12)-fy,dz:-.35-zOf(s0),fade:.35})}}
   else if(cur===1){const n=3+Math.floor(Math.random()*2);for(let i=0;i<n;i++)spawnBfly(bflyPath(x+rnd(-.1,.1),y+rnd(-.1,.1),-.35),.3)}
-  else{const n=2+Math.floor(Math.random()*2);for(let i=0;i<n;i++)spawnToy(planePath(x+rnd(-.15,.15),y+rnd(-.12,.12),-.4-i*.15),.3)}}
+  else spawnToy(planePath(x,y,-.4),.3)}
 // zoom: pinch with two fingers, or the mouse wheel / trackpad pinch
 let zoom=1,zoomT=1;const ZMIN=.6,ZMAX=2.4,clampZ=v=>Math.min(ZMAX,Math.max(ZMIN,v));
 cv.addEventListener('wheel',e=>{e.preventDefault();zoomT=clampZ(zoomT*Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015)));hideHint()},{passive:false});
