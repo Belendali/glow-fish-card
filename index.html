@@ -67,7 +67,7 @@ vec3 fogc(vec3 c,float k){return mix(c,uFogC,k);}`;
 const layerVS=VH+`uniform float uSway,uHang;void main(){vUv=uv;vec3 p=position;float k=mix(uv.y*uv.y,(1.0-uv.y)*(1.0-uv.y),uHang);
   p.x+=sin(uT*1.1+position.y*2.3+position.x*1.7)*uSway*k;vec4 wp=modelMatrix*vec4(p,1.0);vL=(uInv*wp).xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`;
 const layerFS=FH+`uniform sampler2D uMap;uniform float uOp,uFog,uFogD,uShade;uniform vec3 uTint;
-  void main(){vec4 c=texture2D(uMap,vUv);float e=portal();vec3 col=fogc(c.rgb*uTint,clamp(uFog+uFogD*clamp((-vL.z-1.0)/7.0,0.0,1.0),0.0,1.0))*mix(uShade,1.0,e);gl_FragColor=vec4(col,c.a*uOp);}`;
+  void main(){if(vL.z>=0.0)discard;vec4 c=texture2D(uMap,vUv);float e=portal();vec3 col=fogc(c.rgb*uTint,clamp(uFog+uFogD*clamp((-vL.z-1.0)/7.0,0.0,1.0),0.0,1.0))*mix(uShade,1.0,e);gl_FragColor=vec4(col,c.a*uOp);}`;
 function layer(map,w,h,{op=1,fog=0,fogD=0,shade=.55,sway=0,hang=0,add=false,tint=[1,1,1],ro=0}={}){
   const m=new THREE.ShaderMaterial({vertexShader:layerVS,fragmentShader:layerFS,transparent:true,depthWrite:false,blending:add?THREE.AdditiveBlending:THREE.NormalBlending,side:THREE.DoubleSide,
     uniforms:{...PU,uT:UT,uMap:{value:map},uOp:{value:op},uFog:{value:fog},uFogD:{value:fogD},uShade:{value:shade},uSway:{value:sway},uHang:{value:hang},uTint:{value:new V3(...tint)}}});
@@ -219,10 +219,17 @@ const glass=new THREE.Mesh(new THREE.ShapeGeometry(rrShape(W/2,H/2,R),16),new TH
   fragmentShader:`uniform vec2 uB;uniform float uR,uT;varying vec2 vP;void main(){vec2 q=abs(vP)-uB+uR;float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-uR;
     float s=vP.x*.55+vP.y;float a=.06*exp(-pow((s-.9-sin(uT*.12)*.15)*2.6,2.0))+.035*exp(-pow((s+.4)*6.0,2.0))+.05*exp(d*20.0);gl_FragColor=vec4(vec3(.8,.92,1.0)*a,a);}`}));
 glass.position.z=.004;glass.renderOrder=31;card.add(glass);
-const back=new THREE.Mesh(new THREE.ShapeGeometry(rrShape(W/2,H/2,R),16),new THREE.ShaderMaterial({uniforms:{uCol:glowCol},
+const snapRT=new THREE.WebGLRenderTarget(320,236),snapCam=new THREE.PerspectiveCamera(30,W/H,.1,100);
+const back=new THREE.Mesh(new THREE.ShapeGeometry(rrShape(W/2,H/2,R),16),new THREE.ShaderMaterial({uniforms:{uCol:glowCol,uSnap:{value:snapRT.texture},uB:{value:new THREE.Vector2(W/2,H/2)},uR:{value:R}},
   vertexShader:`varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-  fragmentShader:`uniform vec3 uCol;varying vec2 vP;void main(){float r=length(vP*vec2(.75,1.0));vec3 c=mix(uCol*.32,vec3(.02,.04,.07),smoothstep(0.0,1.5,r));
-    c+=uCol*smoothstep(.015,0.0,abs(r-.52))*.55+uCol*smoothstep(.01,0.0,abs(r-.6))*.25;gl_FragColor=vec4(c,1.0);}`}));
+  fragmentShader:`uniform sampler2D uSnap;uniform vec2 uB;uniform float uR;uniform vec3 uCol;varying vec2 vP;
+  float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+  void main(){vec2 uv=vP/(2.0*uB)+.5;vec3 c=vec3(0.0);float jit=h(floor(gl_FragCoord.xy))*6.283;
+    for(int i=0;i<24;i++){float a=float(i)*2.39996+jit,r=.006+.05*sqrt(float(i)/24.0);c+=texture2D(uSnap,clamp(uv+vec2(cos(a),sin(a)*1.35)*r,.01,.99)).rgb;}
+    c/=24.0;c=mix(c,vec3(dot(c,vec3(.3,.59,.11))),.15)*.8+.08;                       // frosted: softened, a little milky
+    c+=(h(floor(gl_FragCoord.xy*.5))-.5)*.05;                                         // fine frost grain
+    vec2 q=abs(vP)-uB+uR;float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-uR;c+=uCol*.28*exp(d*14.0);   // lit edge
+    c+=.07*exp(-pow((vP.x*.5+vP.y-.5)*2.4,2.0));gl_FragColor=vec4(c,1.0);}`}));
 back.rotation.y=Math.PI;back.position.z=-.003;back.renderOrder=29;back.visible=false;card.add(back);
 
 // ---------- glowing fish: the stream that rises out through the glass ----------
@@ -437,7 +444,12 @@ let cur=0,spin=null;const dots=[...document.querySelectorAll('#dots button')];
 function showWorld(i,on){WORLDS[i].far.visible=on;WORLDS[i].near.visible=on}
 function applyWorld(i){const w=WORLDS[i];PU.uFogC.value.set(...w.fog);spCol.value.set(...w.spark);
   document.getElementById('bg0').style.opacity=i?0:1;document.getElementById('bg1').style.opacity=i?1:0;dots.forEach((d,k)=>d.classList.toggle('on',k===i))}
-function turnTo(next,dir){if(spin||next===cur)return;hideHint();spin={t:0,dir,next,phase:0};
+function snapshot(){const d=(H/2)/Math.tan(THREE.MathUtils.degToRad(15));card.updateMatrixWorld(true);
+  snapCam.position.copy(card.localToWorld(_h3.set(0,0,d)));snapCam.up.set(0,1,0);snapCam.lookAt(card.localToWorld(_g3.set(0,0,0)));snapCam.updateMatrixWorld();
+  const keep=PU.uCam.value.clone();PU.uCam.value.set(0,0,d);glow.visible=sparks.visible=glass.visible=false;
+  renderer.setRenderTarget(snapRT);renderer.clear();renderer.render(scene,snapCam);renderer.setRenderTarget(null);
+  glow.visible=sparks.visible=glass.visible=true;PU.uCam.value.copy(keep)}
+function turnTo(next,dir){if(spin||next===cur)return;hideHint();snapshot();spin={t:0,dir,next,phase:0};
   for(const f of fishes)if(f.kill<0)f.kill=0;for(const b of bflies)if(b.kill<0)b.kill=0}
 dots.forEach((d,k)=>d.addEventListener('click',e=>{e.stopPropagation();turnTo(k,k>cur?-1:1)}));
 if(location.hash==='#grove'){cur=1;showWorld(0,false);showWorld(1,true);applyWorld(1);glowCol.value.set(...WORLDS[1].glow)}
