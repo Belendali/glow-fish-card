@@ -29,7 +29,7 @@ canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:poi
 <div class="bg" id="bg0"></div><div class="bg" id="bg1"></div>
 <canvas id="gl"></canvas>
 <div id="grain"></div>
-<div id="hint">Tap to release · Swipe to turn</div>
+<div id="hint">Tap to release · Swipe to turn · Pinch to zoom</div>
 <div id="dots"><button class="on" aria-label="Ocean"></button><button aria-label="Bamboo grove"></button></div>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
@@ -448,9 +448,19 @@ function release(x,y){
     const n=3+Math.floor(Math.random()*2);for(let i=0;i<n;i++){const o=rnd(-.5,.5),s0=bs+rnd(-.12,.12),f0={s:s0,o,ph:0,age:0,dx:0,dy:0},[fx,fy]=flowPos(f0,0);
       spawnFish(pickSize(),o,s0,{dx:x+rnd(-.12,.12)-fx,dy:y+rnd(-.12,.12)-fy,dz:-.35-zOf(s0),fade:.35})}}
   else{const n=3+Math.floor(Math.random()*2);for(let i=0;i<n;i++)spawnBfly(bflyPath(x+rnd(-.1,.1),y+rnd(-.1,.1),-.35),.3)}}
-let down=null;
-cv.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY}});
-cv.addEventListener('pointerup',e=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;down=null;
+// zoom: pinch with two fingers, or the mouse wheel / trackpad pinch
+let zoom=1,zoomT=1;const ZMIN=.6,ZMAX=2.4,clampZ=v=>Math.min(ZMAX,Math.max(ZMIN,v));
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomT=clampZ(zoomT*Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015)));hideHint()},{passive:false});
+const pts=new Map();let pinch=null,down=null;
+const pdist=()=>{const [a,b]=[...pts.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+cv.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&pts.size===2)zoomT=clampZ(pinch.z*pdist()/pinch.d)});
+const lift=e=>{pts.delete(e.pointerId);if(pts.size<2&&pinch){pinch.ended=true}if(pts.size===0&&pinch&&pinch.ended)pinch=null};
+cv.addEventListener('pointercancel',e=>{lift(e);down=null});
+cv.addEventListener('pointerdown',e=>{pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pts.size===2){pinch={d:pdist()||1,z:zoomT};down=null;hideHint();return}
+  if(!pinch)down={x:e.clientX,y:e.clientY}});
+cv.addEventListener('pointerup',e=>{lift(e);if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;down=null;
   if(Math.abs(dx)>40&&Math.abs(dx)>Math.abs(dy)){turnTo((cur+1)%WORLDS.length,dx>0?1:-1);return}
   if(spin)return;hideHint();ndc.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(ndc,camera);
   const hit=ray.intersectObject(glass)[0];let x=rnd(-.6,.6),y=-H/2+.35;if(hit){const p=card.worldToLocal(hit.point.clone());x=p.x;y=p.y}release(x,y)});
@@ -460,7 +470,8 @@ const CYCLE=62,_m4=new THREE.Matrix4(),_g3=new V3(),_h3=new V3();let nextHand=0,
 for(const d of drD)newDrifter(d,0,true);
 function step(dt,t){
   // gentle camera float: the window stays put, the depth inside shows through parallax
-  camera.position.set(Math.sin(t*.09)*.3,Math.sin(t*.07)*.16,dist);camera.lookAt(0,0,0);
+  zoom+=(zoomT-zoom)*Math.min(1,dt*8);const dz=dist/zoom;topLocal=Math.tan(THREE.MathUtils.degToRad(camera.fov/2))*dz-card.position.y+1.2;
+  camera.position.set(Math.sin(t*.09)*.3,Math.sin(t*.07)*.16,dz);camera.lookAt(0,0,0);
   card.updateMatrixWorld(true);PU.uInv.value.copy(card.matrixWorld).invert();PU.uCam.value.copy(camera.position).applyMatrix4(PU.uInv.value);_qi.copy(card.quaternion).invert();
   if(sea.visible){
   for(const s of shafts)s.material.uniforms.uOp.value=s.userData.b*(.65+.35*Math.sin(t*.4+s.userData.ph));
