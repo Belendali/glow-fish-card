@@ -132,15 +132,18 @@ const front=new THREE.Mesh(faceGeo(),new THREE.MeshBasicMaterial({map:waterTex})
 const back=new THREE.Mesh(faceGeo(),new THREE.MeshBasicMaterial({map:waterTex,color:0x7d9a8c}));back.rotation.y=Math.PI;back.position.z=-D/2-.002;card.add(back);
 const edgeGeo=new THREE.ExtrudeGeometry(shape,{depth:D,bevelEnabled:false,curveSegments:16});edgeGeo.translate(0,0,-D/2);
 card.add(new THREE.Mesh(edgeGeo,new THREE.MeshBasicMaterial({color:0xe6dfa2})));
-// warm rim glow (sits inside the card's thickness so both faces hide its middle)
-{const GW=W+1.2,GH=H+1.2,cw=640,ch=Math.round(cw*GH/GW),c=document.createElement('canvas');c.width=cw;c.height=ch;const x=c.getContext('2d');
- const s=cw/GW;x.shadowColor='rgba(240,228,150,1)';x.shadowBlur=42;x.fillStyle='rgba(240,228,150,1)';
- for(let i=0;i<3;i++){rr(x,(GW-W)/2*s,(GH-H)/2*s,W*s,H*s,R*s);x.fill()}
- x.shadowBlur=8;rr(x,(GW-W)/2*s-3,(GH-H)/2*s-3,W*s+6,H*s+6,R*s+3);x.fill();
- x.globalCompositeOperation='destination-in';x.globalAlpha=1;x.drawImage(noise,0,0,cw,ch);
- const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
- const glow=new THREE.Mesh(new THREE.PlaneGeometry(GW,GH),new THREE.MeshBasicMaterial({map:t,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,opacity:.66,side:THREE.DoubleSide}));
- card.add(glow)}
+// warm rim glow: distance-based falloff from the card's rounded edge, so it fades out with no visible boundary
+const glowMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+  uniforms:{uB:{value:new THREE.Vector2(W/2,H/2)},uR:{value:R},uT:{value:0}},
+  vertexShader:`varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`uniform vec2 uB;uniform float uR,uT;varying vec2 vP;
+  float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+  void main(){vec2 q=abs(vP)-uB+uR;float d=length(max(q,0.0))+min(max(q.x,q.y),0.0)-uR;d=max(d,0.0);
+    float g=.42*exp(-d*11.0)+.34*exp(-d*3.6)+.2*exp(-d*1.5);
+    g*=1.0-smoothstep(1.1,1.5,d);
+    g*=.9+.2*h(floor(gl_FragCoord.xy)+floor(uT*12.0));
+    gl_FragColor=vec4(vec3(.95,.90,.58)*g,g);}`});
+card.add(new THREE.Mesh(new THREE.PlaneGeometry(W+3.2,H+3.2),glowMat));
 
 // ---------- glowing fish ----------
 const fishTex=(()=>{const c=document.createElement('canvas');c.width=128;c.height=256;const x=c.getContext('2d');
@@ -224,7 +227,7 @@ function step(dt,t){
   spGeo.attributes.position.needsUpdate=true;spGeo.attributes.a.needsUpdate=true;spGeo.attributes.s.needsUpdate=true;
 }
 function frame(){const now=performance.now()/1000,dt=Math.min(now-prev,1/20);prev=now;clock+=dt;
-  paint(clock);waterTex.needsUpdate=true;step(dt,clock);renderer.render(scene,camera);requestAnimationFrame(frame)}
+  paint(clock);waterTex.needsUpdate=true;glowMat.uniforms.uT.value=clock;step(dt,clock);renderer.render(scene,camera);requestAnimationFrame(frame)}
 frame();
 setTimeout(hideHint,7000);
 }
