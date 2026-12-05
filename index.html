@@ -160,11 +160,19 @@ gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`;
 const fishFS=`uniform sampler2D uMap;uniform float uOp;varying vec2 vUv;void main(){vec4 c=texture2D(uMap,vUv);gl_FragColor=vec4(c.rgb,c.a*uOp);}`;
 const fishGeo=new THREE.PlaneGeometry(.5,1,1,14);
 const fishes=[];
-function spawnFish(x,y,size,opts={}){
+// one shared current: enters at the bottom, sweeps up and to the right, leaves through the top edge and keeps rising
+const flow=new THREE.CatmullRomCurve3([[-.55,-1.55],[-.25,-.75],[.1,-.05],[.45,.6],[.75,1.25],[.92,2.2],[1.0,3.5],[1.08,5.0],[1.16,6.8],[1.24,9]].map(([x,y])=>new THREE.Vector3(x,y,0)),false,'centripetal');
+const _O=new THREE.Vector3(),_qi=new THREE.Quaternion();
+const FL=flow.getLength(),_P=new THREE.Vector3(),_T=new THREE.Vector3();
+function flowPos(f,t){const u=Math.min(f.s/FL,1);flow.getPointAt(u,_P);flow.getTangentAt(u,_T);
+  const nx=-_T.y,ny=_T.x,taper=1-.3*THREE.MathUtils.smoothstep(_P.y,.6,2.2),sw=Math.sin(t*.45+f.ph)*.035,k=Math.exp(-f.age*.9),o=f.o*taper+sw;
+  return[_P.x+nx*o+f.dx*k,_P.y+ny*o+f.dy*k]}
+function spawnFish(size,o,s0=0,opts={}){
   const m=new THREE.ShaderMaterial({vertexShader:fishVS,fragmentShader:fishFS,transparent:true,depthWrite:false,
-    uniforms:{uT:{value:0},uAmp:{value:.07},uPh:{value:rnd(0,TAU)},uFreq:{value:rnd(5,7.5)},uMap:{value:fishTex},uOp:{value:0}}});
-  const mesh=new THREE.Mesh(fishGeo,m);mesh.scale.setScalar(size);mesh.position.set(x,y,.06+rnd(0,.06));card.add(mesh);
-  fishes.push({mesh,m,th:opts.th??Math.PI/2+rnd(-.5,.5),sp:rnd(.32,.55)*(1.15-size*.6),wob:rnd(.6,1.4),ph:rnd(0,TAU),age:0,spark:0,vz:0,fade:opts.fade??1.2});
+    uniforms:{uT:{value:0},uAmp:{value:.07},uPh:{value:rnd(0,TAU)},uFreq:{value:rnd(5,7)},uMap:{value:fishTex},uOp:{value:0}}});
+  const mesh=new THREE.Mesh(fishGeo,m);mesh.scale.setScalar(size);card.add(mesh);
+  const f={mesh,m,s:s0,o,sp:rnd(.36,.46)*(1.08-size*.25),ph:rnd(0,TAU),age:0,spark:0,vz:0,out:0,px:0,py:0,z:.06+rnd(0,.06),dx:opts.dx||0,dy:opts.dy||0,fade:opts.fade??1.4,th:null};
+  const [x,y]=flowPos(f,0);f.px=x;f.py=y;mesh.position.set(x,y,f.z);fishes.push(f);
 }
 // ---------- sparkles ----------
 const SP=600,spPos=new Float32Array(SP*3),spA=new Float32Array(SP),spS=new Float32Array(SP),spLife=new Float32Array(SP),spMax=new Float32Array(SP),spV=new Float32Array(SP*3);let spI=0;
@@ -197,7 +205,9 @@ function tap(cx,cy){hideHint();ndc.set(cx/innerWidth*2-1,-(cy/innerHeight)*2+1);
   const hit=ray.intersectObject(front)[0];let x=rnd(-.6,.6),y=-H/2+.35;
   if(hit){const p=card.worldToLocal(hit.point.clone());x=p.x;y=p.y}
   for(let i=0;i<16;i++){const a=i/16*TAU;spark(x+Math.cos(a)*.05,y+Math.sin(a)*.05,.12,rnd(5,11),rnd(.6,1.2),Math.cos(a)*rnd(.25,.5),Math.sin(a)*rnd(.25,.5))}
-  const n=5+Math.floor(Math.random()*3);for(let i=0;i<n;i++)spawnFish(x+rnd(-.15,.15),y+rnd(-.15,.15),pickSize(),{th:Math.PI/2+rnd(-.9,.9),fade:.35});
+  let bs=0,bd=1e9;for(let i=0;i<=120;i++){flow.getPointAt(i/120*.5,_P);const d=(_P.x-x)**2+(_P.y-y)**2;if(d<bd){bd=d;bs=i/120*.5*FL}}
+  const n=5+Math.floor(Math.random()*3);for(let i=0;i<n;i++){const o=rnd(-.5,.5),s0=bs+rnd(-.12,.12),f0={s:s0,o,ph:0,age:0,dx:0,dy:0},[fx,fy]=flowPos(f0,0);
+    spawnFish(pickSize(),o,s0,{dx:x+rnd(-.12,.12)-fx,dy:y+rnd(-.12,.12)-fy,fade:.35})}
   lastInput=clock}
 const pickSize=()=>{const r=Math.random();return r<.45?rnd(.26,.36):r<.82?rnd(.36,.48):rnd(.52,.7)};
 
@@ -206,21 +216,24 @@ const CYCLE=62;let nextAuto=0,prev=performance.now()/1000;
 function step(dt,t){
   // auto stream: calm, then a long run of fish rising from below, then calm again
   const ph=((t+5)%CYCLE);
-  if(ph>8&&ph<54&&t>nextAuto){spawnFish(rnd(-W*.38,W*.32),-H/2+.08,pickSize());nextAuto=t+rnd(.35,1.0)}
+  if(ph>8&&ph<54&&t>nextAuto){spawnFish(pickSize(),rnd(-.85,.85));nextAuto=t+rnd(.3,.8)}
   // card rotation: inertia, then drift home after a quiet moment
   if(!drag){card.rotation.y+=vy;card.rotation.x=THREE.MathUtils.clamp(card.rotation.x+vx,-.7,.7);vy*=.93;vx*=.9;
     if(t-lastInput>3.5){const ty=DEF_Y+TAU*Math.round((card.rotation.y-DEF_Y)/TAU)+Math.sin(t*.35)*.05;card.rotation.y+=(ty-card.rotation.y)*.025;card.rotation.x+=(DEF_X+Math.sin(t*.27)*.03-card.rotation.x)*.025}}
-  // fish
+  // fish (pop-out toward the viewer is along the camera axis, not the card's tilted normal)
+  _qi.copy(card.quaternion).invert();
   for(let i=fishes.length-1;i>=0;i--){const f=fishes[i],p=f.mesh.position;f.age+=dt;
-    const inside=p.y<H/2-.05;
-    f.th+=Math.sin(t*f.wob+f.ph)*.9*dt+(Math.PI/2-f.th)*.45*dt;
-    if(inside){if(p.x>W/2-.35)f.th+=1.6*dt;if(p.x<-W/2+.35)f.th-=1.6*dt}
-    const sp=f.sp*(1+.25*Math.sin(t*1.3+f.ph));p.x+=Math.cos(f.th)*sp*dt;p.y+=Math.sin(f.th)*sp*dt;
-    if(!inside){f.vz=Math.min(f.vz+.25*dt,.45);p.z+=f.vz*dt}
-    f.mesh.rotation.z=f.th-Math.PI/2;f.m.uniforms.uT.value=t;f.m.uniforms.uAmp.value=.06+sp*.05;
-    let op=Math.min(f.age/f.fade,1);if(p.y>topLocal-1.2)op*=Math.max(0,(topLocal-p.y)/1.2);f.m.uniforms.uOp.value=op;
-    f.spark-=dt;if(f.spark<=0&&op>.3){f.spark=rnd(.12,.45);const s=f.mesh.scale.x;spark(p.x-Math.cos(f.th)*s*.4+rnd(-.08,.08),p.y-Math.sin(f.th)*s*.4+rnd(-.08,.08),p.z)}
-    if(p.y>topLocal){card.remove(f.mesh);f.m.dispose();fishes.splice(i,1)}}
+    const sp=f.sp*(1+.12*Math.sin(t*.9+f.ph));f.s+=sp*dt;
+    const [x,y]=flowPos(f,t),vx=x-f.px,vy=y-f.py;f.px=x;f.py=y;
+    if(y>H/2-.05){f.vz=Math.min(f.vz+.2*dt,.38);f.out+=f.vz*dt}
+    _O.set(0,0,f.out).applyQuaternion(_qi);p.set(x+_O.x,y+_O.y,f.z+_O.z);
+    if(vx*vx+vy*vy>1e-10){const a=Math.atan2(vy,vx);if(f.th===null)f.th=a;let d=a-f.th;d=Math.atan2(Math.sin(d),Math.cos(d));f.th+=d*Math.min(1,dt*3)}
+    const th=f.th??Math.PI/2;f.mesh.rotation.z=th-Math.PI/2;f.m.uniforms.uT.value=t;f.m.uniforms.uAmp.value=.05+sp*.04;
+    let op=Math.min(f.age/f.fade,1)*THREE.MathUtils.clamp((y+H/2-.02)/.3,0,1);
+    if(y<H/2)op*=THREE.MathUtils.clamp((W/2-Math.abs(x))/.15,0,1);
+    if(y>topLocal-1.2)op*=Math.max(0,(topLocal-y)/1.2);f.m.uniforms.uOp.value=op;
+    f.spark-=dt;if(f.spark<=0&&op>.3){f.spark=rnd(.15,.5);const sc=f.mesh.scale.x;spark(x-Math.cos(th)*sc*.4+rnd(-.06,.06),y-Math.sin(th)*sc*.4+rnd(-.06,.06),p.z)}
+    if(y>topLocal||f.s>=FL){card.remove(f.mesh);f.m.dispose();fishes.splice(i,1)}}
   // sparkles
   for(let i=0;i<SP;i++){if(spLife[i]>0){spLife[i]-=dt;spPos[i*3]+=spV[i*3]*dt;spPos[i*3+1]+=spV[i*3+1]*dt;spPos[i*3+2]+=spV[i*3+2]*dt;spV[i*3]*=.97;spV[i*3+1]*=.97;
     const k=spLife[i]/spMax[i];spA[i]=Math.max(0,Math.sin(k*Math.PI))*(.6+.4*Math.sin(t*14+i))}else spA[i]=0}
